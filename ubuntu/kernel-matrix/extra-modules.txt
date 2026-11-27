@@ -1,5 +1,5 @@
 # Modules to keep in the trimmed config although they are not loaded right now
-#. build-mainline.sh adds them to the live lsmod list for
+# build-mainline.sh adds them to the live lsmod list for
 # "make localmodconfig". One module name per line.
 # The author's Thunderbolt peripherals (2026-11-15):
 #  - Dongman DM7801BJ enclosure with Intel 82599 dual SFP+ 10G card: ixgbe (+ mdio)

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Rebuild a port branch without the commits whose subject matches a regex
-#. Usage: port-filter.sh <matrix dir> <version> <drop regex> [keep regex]
+# Usage: port-filter.sh <matrix dir> <version> <drop regex> [keep regex]
 # A commit matching the keep regex stays even if it matches the drop regex.
 # Stops on the first conflict (a kept commit that depended on a removed one).
 set -euo pipefail

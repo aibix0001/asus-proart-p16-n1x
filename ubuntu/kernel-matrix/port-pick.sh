@@ -1,6 +1,6 @@
 #!/bin/bash
 # Cherry-pick one patch of the p16-7.3 series, by subject prefix, onto a port worktree
-#. On a conflict it stops; resolve, then run port-continue.sh.
+# On a conflict it stops; resolve, then run port-continue.sh.
 # Usage: port-pick.sh <matrix dir> <version> <subject prefix>
 set -uo pipefail
 export GIT_AUTHOR_NAME=build GIT_AUTHOR_EMAIL=build@localhost GIT_COMMITTER_NAME=build GIT_COMMITTER_EMAIL=build@localhost

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Abort the cherry-pick in progress and drop the last <n> commits of a port worktree
-#. Usage: port-drop.sh <matrix dir> <version> <n> <note>
+# Usage: port-drop.sh <matrix dir> <version> <n> <note>
 set -euo pipefail
 T=$1/wt-$2
 git -C "$T" cherry-pick --abort 2>/dev/null || true

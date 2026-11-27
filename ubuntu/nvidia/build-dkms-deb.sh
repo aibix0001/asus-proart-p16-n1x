@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build nvidia-dkms-open-p16: NVIDIA 620.70.06 open kernel modules with the N1X patches
-#, as a DKMS .deb for Ubuntu.
+# as a DKMS .deb for Ubuntu.
 #
 # NVIDIA's own nvidia-dkms-open (CUDA repo) ships the RM and modeset cores precompiled
 # (nv-kernel.o_binary, nv-modeset-kernel.o_binary), and patches 0003-0008/0010 change exactly
