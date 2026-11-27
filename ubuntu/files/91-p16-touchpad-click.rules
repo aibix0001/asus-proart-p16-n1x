@@ -1,0 +1,4 @@
+# P16 haptic touchpad (PixArt 093A:4F01): load the HID-BPF click filter. "bind" covers a runtime
+# (re)bind, where hidraw exists only after binding; "add" covers boot, where the pad binds in the
+# initrd and coldplug replays only "add".
+ACTION=="add|bind", SUBSYSTEM=="hid", ENV{HID_ID}=="0018:0000093A:00004F01", TAG+="systemd", ENV{SYSTEMD_WANTS}+="p16-touchpad-click.service"

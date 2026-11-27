@@ -1,0 +1,40 @@
+#!/bin/bash
+# systemd system-sleep hook for n1x_wake_timer.
+# Logs every sleep cycle to a file that survives a reset. When the module runs in
+# periodic mode (period > 0) and the timer caused the wake, it suspends again after a
+# few seconds: the machine then never stays in the deep sleep state for longer than
+# one period. One-shot wakes (parameter "seconds") are left awake.
+# A test can limit the periodic mode: if /var/lib/p16-wake-timer/until holds an epoch
+# time and that time has passed, the timer wake is left awake and the file is removed.
+P=/sys/module/n1x_wake_timer/parameters
+S=/run/p16-wake-timer.fires
+L=/var/log/p16-wake-timer.log
+[ -r $P/fires ] || exit 0
+bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1)
+lid=$(awk '{print $2}' /proc/acpi/button/lid/*/state 2>/dev/null | head -1)
+note() { echo "$(date '+%F %T') $(uname -r) $* bat=${bat}% lid=${lid}" >> $L; sync $L; }
+case "$1" in
+  pre)
+    # Safety net while unattended tests run: a sleep nobody armed a wake for (idle
+    # timeout of the login screen, for example) still ends after two hours.
+    if [ -e /var/lib/p16-sleep-test/ACTIVE ] && \
+       [ "$(cat $P/period)" = 0 ] && [ "$(cat $P/seconds)" = 0 ]; then
+      echo 7200 > $P/seconds; note "nothing armed, safety net 7200 s"
+    fi
+    cat $P/fires > $S; note "sleep period=$(cat $P/period)s oneshot=$(cat $P/seconds)s" ;;
+  post)
+    if [ "$(cat $P/fires)" != "$(cat $S 2>/dev/null)" ]; then
+      U=/var/lib/p16-wake-timer/until
+      if [ -r $U ] && [ "$(date +%s)" -ge "$(cat $U)" ]; then
+        rm -f $U; note "wake timer, test end reached -> stay awake"
+      elif [ "$(cat $P/period)" -gt 0 ]; then
+        note "wake timer -> back to sleep"
+        systemd-run --quiet --on-active=6 --timer-property=AccuracySec=1s /usr/bin/systemctl suspend
+      else
+        note "wake timer (one-shot)"
+      fi
+    else
+      note "wake other"
+    fi ;;
+esac
+exit 0

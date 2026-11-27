@@ -1,0 +1,21 @@
+Subject: [PATCH] Allow system suspend on GB20B and GB20C (N1x)
+
+620.70.06 added GB20B and GB20C to the chips whose
+gpuIsPowerManagementUnsupported() returns true. On the N1x laptop GPU
+that makes every PM path return NV_ERR_NOT_SUPPORTED, so the kernel's
+suspend notifier fails ("NVRM: PM suspend notifier failed: 0x56") and
+s2idle is aborted. 615.78.08 did not list them, and suspend worked.
+
+Drop GB20B (0x40) and GB20C (0x80) from the ChipHal mask again.
+---
+--- a/src/nvidia/generated/g_gpu_nvoc.c	2026-10-31 19:54:39.000000000 +0100
++++ b/src/nvidia/generated/g_gpu_nvoc.c	2026-11-10 19:33:26.459009587 +0100
+@@ -961,7 +961,7 @@
+     else
+     {
+         if (( ((chipHal_HalVarIdx >> 5) == 1UL) && ((1UL << (chipHal_HalVarIdx & 0x1f)) & 0x9c000000UL) ) ||
+-            ( ((chipHal_HalVarIdx >> 5) == 2UL) && ((1UL << (chipHal_HalVarIdx & 0x1f)) & 0x000020c1UL) )) /* ChipHal: GH100 | GB100 | GB102 | GB110 | GB112 | GB20B | GB20C | GR100 */ 
++            ( ((chipHal_HalVarIdx >> 5) == 2UL) && ((1UL << (chipHal_HalVarIdx & 0x1f)) & 0x00002001UL) )) /* ChipHal: GH100 | GB100 | GB102 | GB110 | GB112 | GR100 */ 
+         {
+             pThis->__gpuIsPowerManagementUnsupported__ = &gpuIsPowerManagementUnsupported_e661f0;
+         }

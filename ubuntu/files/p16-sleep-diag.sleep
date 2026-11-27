@@ -1,0 +1,98 @@
+#!/bin/sh
+# ASUS ProArt P16: log the state around every suspend, and the IRQ that woke it.
+# systemd-sleep runs this with $1 = pre|post and $2 = suspend|hibernate|...; stdout goes to the journal.
+# pm_debug_messages (set by /etc/tmpfiles.d/p16-sleep-diag.conf) adds "PM: Triggering wakeup from IRQ N"
+# to the kernel log. Read with: journalctl -t p16-sleep-diag -k --grep 'wakeup from IRQ|p16-sleep-diag'
+state() {
+    lid=$(sed -n 's/^state: *//p' /proc/acpi/button/lid/*/state 2>/dev/null | head -1)
+    # Omarchy: ACPI AC0/BAT0. Ubuntu with proart-p16-linux: proart_battery's ADP1/BAT1.
+    ps=/sys/class/power_supply
+    a=AC0; [ -e $ps/$a ] || a=ADP1
+    b=BAT0; [ -e $ps/$b ] || b=BAT1
+    ac=$(cat $ps/$a/online 2>/dev/null)
+    bat=$(cat $ps/$b/capacity $ps/$b/status 2>/dev/null | paste -sd' ')
+    ok=$(cat /sys/power/suspend_stats/success 2>/dev/null); fail=$(cat /sys/power/suspend_stats/fail 2>/dev/null)
+    echo "lid=${lid:-?} ac=${ac:-?} bat='${bat}' suspend_ok=${ok} suspend_fail=${fail}"
+}
+session() {
+    # "user" if somebody is logged in on the desktop, "greeter" if only the login screen runs
+    if loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "gdm" && $3 !~ /^gdm-greeter/ && $0 ~ / user( |$)/ {f = 1} END {exit !f}'; then
+        echo user
+    else
+        echo greeter
+    fi
+}
+snapshot() {
+    # what is powered and busy right before the suspend, to compare good and bad sleeps
+    d=/var/log/p16-sleep-state; mkdir -p $d
+    f=$d/$(date +%Y%m%d-%H%M%S)-$1.txt
+    {
+        echo "kernel $(uname -r) uptime $(cut -d. -f1 /proc/uptime) s session $(session) load $(cut -d' ' -f1-3 /proc/loadavg)"
+        echo "## pending systemd jobs"; systemctl list-jobs --no-legend 2>/dev/null | head -20
+        echo "## sessions"; loginctl list-sessions --no-legend 2>/dev/null
+        echo "## pci: device power_state runtime_status control"
+        for p in /sys/bus/pci/devices/*; do
+            echo "$(basename $p) $(cat $p/power_state 2>/dev/null) $(cat $p/power/runtime_status 2>/dev/null) $(cat $p/power/control 2>/dev/null) $(basename "$(readlink $p/driver 2>/dev/null)")"
+        done
+        echo "## usb: runtime_status control"
+        for p in /sys/bus/usb/devices/*/power/runtime_status; do
+            q=$(dirname "$(dirname $p)"); echo "$(basename $q) $(cat $p) $(cat $q/power/control 2>/dev/null) $(cat $q/product 2>/dev/null)"
+        done
+        echo "## nvidia"; cat /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -12
+        echo "## thunderbolt"; ls /sys/bus/thunderbolt/devices 2>/dev/null | tr '\n' ' '; echo
+        echo "## net"; ip -br link 2>/dev/null
+        echo "## rfkill"; rfkill list 2>/dev/null | paste - - - 2>/dev/null
+        echo "## top cpu"; ps -eo pcpu,comm --sort=-pcpu 2>/dev/null | head -8
+        echo "## active wakeup sources"; awk 'NR > 1 && $6 > 0 {print $1}' /sys/kernel/debug/wakeup_sources 2>/dev/null | head
+        echo "## platform profile $(cat /sys/firmware/acpi/platform_profile 2>/dev/null) backlight $(cat /sys/class/backlight/*/brightness 2>/dev/null | head -1) kbd $(cat /sys/class/leds/asus::kbd_backlight/brightness 2>/dev/null)"
+    } > "$f" 2>&1
+}
+acnow() {
+    ps=/sys/class/power_supply
+    a=AC0; [ -e $ps/$a ] || a=ADP1
+    cat $ps/$a/online 2>/dev/null || echo "?"
+}
+energy() {
+    # Right after a resume the EC may not answer yet (proart_battery's BAT1 reads empty), so
+    # try for up to 10 s. Prints nothing if there is still no reading.
+    ps=/sys/class/power_supply
+    b=BAT0; [ -e $ps/$b ] || b=BAT1
+    n=0
+    while [ $n -lt 20 ]; do
+        e=$(cat $ps/$b/energy_now 2>/dev/null)
+        [ -n "$e" ] && [ "$e" -gt 0 ] 2>/dev/null && { echo "$e"; return; }
+        n=$((n + 1)); sleep 0.5
+    done
+}
+case "$1" in
+pre)
+    echo "p16-sleep-diag: pre $2 $(state)" | systemd-cat -t p16-sleep-diag
+    # energy and time right before the suspend, for the power figure in "post"
+    echo "$(energy) $(date +%s.%N) $(acnow) $(cut -d. -f1 /proc/uptime) $(session)" > /run/p16-sleep-diag.pre
+    snapshot pre
+    ;;
+post)
+    irq=$(cat /sys/power/pm_wakeup_irq 2>/dev/null)
+    name=""
+    [ -n "$irq" ] && name=$(awk -v i="$irq:" '$1 == i { $1 = ""; for (n = 2; n <= NF; n++) if ($n !~ /^[0-9]+$/) { s = s " " $n } print s; exit }' /proc/interrupts)
+    echo "p16-sleep-diag: post $2 wake_irq=${irq:-none}${name:+ (${name# })} $(state)" | systemd-cat -t p16-sleep-diag
+    # Average power over the suspend from the battery's energy counter (uWh). It includes the
+    # few seconds awake around the suspend, so short sleeps read too high. Only meaningful on
+    # battery. /run/p16-sleep-tag (optional, one word) names the experiment in the CSV.
+    if [ -r /run/p16-sleep-diag.pre ]; then
+        read -r e0 t0 ac0 up0 sess0 < /run/p16-sleep-diag.pre; rm -f /run/p16-sleep-diag.pre
+        t1=$(date +%s.%N); e1=$(energy); tag=$(cat /run/p16-sleep-tag 2>/dev/null)
+        if [ -z "$e0" ] || [ -z "$e1" ]; then
+            echo "p16-sleep-diag: power not measured (no battery reading)" | systemd-cat -t p16-sleep-diag
+            exit 0
+        fi
+        line=$(awk -v e0="$e0" -v e1="$e1" -v t0="$t0" -v t1="$t1" -v ac0="$ac0" -v ac1="$(acnow)" -v tag="${tag:--}" -v k="$(uname -r)" -v up="${up0:-?}" -v sess="${sess0:-?}" 'BEGIN {
+            dt = t1 - t0; wh = (e0 - e1) / 1e6; w = dt > 0 ? wh / (dt / 3600) : 0
+            printf "%s,%s,%s,%.0f,%.3f,%.2f,%s,%s,%s,%s", strftime("%F %T", t0), k, tag, dt, wh, w, ac0, ac1, up, sess }')
+        [ -e /var/log/p16-sleep-power.csv ] || echo "suspended_at,kernel,tag,seconds,wh_used,avg_watt,ac_before,ac_after,uptime_s,session" > /var/log/p16-sleep-power.csv
+        echo "$line" >> /var/log/p16-sleep-power.csv
+        echo "p16-sleep-diag: power $(echo "$line" | awk -F, '{printf "%s s asleep, %s Wh, %s W average (ac %s->%s, tag %s, suspended %s s after boot from the %s session)", $4, $5, $6, $7, $8, $3, $9, $10}')" | systemd-cat -t p16-sleep-diag
+    fi
+    ;;
+esac
+exit 0

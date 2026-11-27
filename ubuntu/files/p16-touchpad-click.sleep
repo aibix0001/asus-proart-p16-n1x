@@ -1,0 +1,5 @@
+#!/bin/sh
+# The touchpad's feature reports (click force, muted firmware pulse) don't survive every power
+# transition; reload the filter and reapply them after resume.
+[ "$1" = post ] && /usr/local/bin/p16-touchpad-click load >/dev/null
+exit 0

@@ -1,0 +1,82 @@
+# Modules to keep in the trimmed config although they are not loaded right now
+#. build-mainline.sh adds them to the live lsmod list for
+# "make localmodconfig". One module name per line.
+# The author's Thunderbolt peripherals (2026-11-15):
+#  - Dongman DM7801BJ enclosure with Intel 82599 dual SFP+ 10G card: ixgbe (+ mdio)
+#  - Thunderbolt NVMe enclosure: nvme (loaded anyway), uas/usb_storage for its USB fallback
+#  - Dell Thunderbolt docks (WD19TB/WD22TB4 class): Realtek USB Ethernet r8152, USB audio,
+#    USB hubs behind a PCIe xHCI, DisplayPort alt mode
+ixgbe
+mdio
+thunderbolt_net
+xhci_pci
+xhci_pci_renesas
+r8152
+cdc_ether
+cdc_ncm
+rndis_host
+usbnet
+typec_displayport
+# storage and filesystems
+usb_storage
+uas
+mmc_block
+dm_mod
+dm_crypt
+loop
+zram
+vfat
+exfat
+ntfs3
+btrfs
+xfs
+squashfs
+overlay
+fuse
+isofs
+udf
+nfs
+nfsv4
+cifs
+# network: tailscale, wireguard, containers, firewall
+tun
+wireguard
+veth
+ip_tables
+iptable_filter
+iptable_nat
+iptable_mangle
+ip6_tables
+ip6table_filter
+xt_addrtype
+xt_comment
+xt_limit
+xt_multiport
+nft_ct
+nft_masq
+nft_nat
+nft_reject_inet
+nft_fib_inet
+nft_limit
+nft_log
+# USB peripherals
+snd_usb_audio
+cdc_acm
+ftdi_sio
+cp210x
+ch341
+hid_logitech_dj
+hid_logitech_hidpp
+hid_apple
+hid_microsoft
+uhid
+hidp
+uinput
+i2c_dev
+# in-tree on the 7.3+/7.4 P16 trees instead of the ProArt DKMS modules
+asus_wmi
+asus_nb_wmi
+wmi
+spi_hid
+spi_hid_acpi
+asus_nb_wmi

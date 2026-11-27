@@ -1,0 +1,40 @@
+# Patch series for the Ubuntu linux-nvidia kernel with N1X USB4/Thunderbolt.
+# Applied in order by build.sh on top of the Ubuntu source package.
+#   ref <path>     patch from johannhartmann/asus-proart-p16-rtx-spark-linux at REF_COMMIT
+#   local <file>   patch from ./patches (adapted to the Ubuntu 7.0 tree)
+#   transplant     replace the Thunderbolt subsystem with the one from Linux 7.2.8,
+#                  the base the reference series was written against
+ref kernel/1070-Revert-NVIDIA-SAUCE-usb-typec-ucsi-acpi-disable-USB4-via-vendor-_DSM-at-probe.patch
+ref kernel/1071-usb-typec-ucsi-acpi-query-the-_DSM-functions-before-using-them.patch
+ref kernel/1072-soc-mediatek-power_wrap-make-the-USB4-resource-release-optional.patch
+transplant
+ref kernel/0601-thunderbolt-updates.patch
+ref kernel/0602-thunderbolt-fixes.patch
+ref kernel/0605-thunderbolt-pcie-rescan-after-tunnel.patch
+ref kernel/0606-thunderbolt-fixes-2.patch
+ref kernel/1073-thunderbolt-check-for-a-PCI-NHI-before-treating-it-as-one.patch
+ref kernel/1074-thunderbolt-nhi-let-a-single-wired-interrupt-service-the-rings.patch
+ref kernel/1075-thunderbolt-nhi-share-teardown-and-export-the-NHI-core.patch
+local 1076-soc-mediatek-power_wrap-report-whether-the-USB4-resources-are-released.patch
+ref kernel/1077-thunderbolt-add-a-driver-for-USB4-host-interfaces-described-by-ACPI.patch
+ref kernel/1078-PCI-Keep-hotplug-bridges-below-a-switch-to-their-share-of-bus-numbers.patch
+ref kernel/1079-thunderbolt-quirks-disable-CL-states-on-the-NVIDIA-N1x-host-router.patch
+ref kernel/1080-thunderbolt-keep-the-NVIDIA-N1x-routers-awake-in-system-sleep.patch
+ref kernel/1081-thunderbolt-platform-leave-the-N1x-host-routers-powered.patch
+ref kernel/1082-thunderbolt-retry-the-NVIDIA-N1x-DP-IN-adapters-after-a-DPRX-failure.patch
+local 1083-usb-typec-ucsi-retry-init-when-the-PPM-answers-early-commands-incorrectly.patch
+ref kernel/1084-usb-typec-ucsi-allow-retries-of-ucsi_resume_work.patch
+ref kernel/1085-thunderbolt-keep-the-tunnels-of-routers-kept-awake-in-system-sleep.patch
+ref kernel/1086-thunderbolt-space-out-the-NVIDIA-N1x-DP-tunnel-teardowns.patch
+ref kernel/1087-PCI-ACPI-Mark-USB4-tunneled-devices-removable-on-every-ACPI-platform.patch
+ref kernel/1088-iommu-Give-external-facing-ports-the-domain-of-untrusted-devices.patch
+ref kernel/1089-thunderbolt-platform-report-IOMMU-DMA-protection-for-the-NVIDIA-N1x.patch
+ref improvements/kernel/1105-thunderbolt-platform-keep-the-N1x-tunnel-Root-Ports-awake-for-PCIe-tunnels.patch
+ref improvements/kernel/1112-power_wrap-keep-the-USB4-resources-on-N1x-laptops-by-default.patch
+ref improvements/kernel/1120-pciehp-defer-system-resume.patch
+ref improvements/kernel/1121-pciehp-p16-bounded-resume-identity-retry.patch
+# sleep power: without it the NVMe links stay out of L1.2 and the machine draws about 7 W asleep
+ref kernel/1024-PCI-quirks-let-the-NVIDIA-N1x-NVMe-link-reach-L1.2-so-the-SoC-can-sleep.patch
+local 9001-p16usb4-build-on-the-Ubuntu-7.0-tree.patch
+local 9002-wifi-mt76-mt7925-send-the-hardware-s-sequence-number-in-ADDBA-requests.patch
+local 9003-PCI-skip-capability-searches-on-disconnected-devices.patch

@@ -1,0 +1,75 @@
+--- a/hid-asus.c	2026-11-17 10:40:07.789808575 +0100
++++ b/hid-asus.c	2026-11-17 10:40:07.796405124 +0100
+@@ -46,6 +46,11 @@
+ MODULE_PARM_DESC(fnlock_default,
+ 		 "Default Fn-lock state: true makes F1-F12 send function keys (default: true)");
+ 
++static bool copilot_rctrl = true;
++module_param(copilot_rctrl, bool, 0644);
++MODULE_PARM_DESC(copilot_rctrl,
++		 "Report the Copilot key of the 0B05:4B42 keyboard as Right Ctrl (default: 1)");
++
+ #define T100_TPAD_INTF 2
+ #define MEDION_E1239T_TPAD_INTF 1
+ 
+@@ -156,6 +161,8 @@
+ 	struct work_struct fn_lock_sync_work;
+ 	bool fn_lock;
+ 	bool fn_lock_attr;
++	u8 kbd_mods_prev;
++	u8 copilot_mask;
+ };
+ 
+ static int asus_report_battery(struct asus_drvdata *, u8 *, int);
+@@ -459,6 +466,42 @@
+ 	 */
+ 	if (report->id == FEATURE_KBD_LED_REPORT_ID1 || report->id == FEATURE_KBD_LED_REPORT_ID2)
+ 		return -1;
++
++	/*
++	 * The 0B05:4B42 keyboard has a Copilot key where Right Ctrl usually is.
++	 * It sends the Windows chord Left Shift + Left GUI + F23 in one keyboard
++	 * report (ID 2: modifiers, reserved, six keys) and releases F23 one
++	 * report before the modifiers. Report it as Right Ctrl: drop F23 and the
++	 * modifier bits the chord added (bits that were already down belong to
++	 * real keys and stay), and hold Right Ctrl until those bits are gone.
++	 */
++	if (copilot_rctrl && (drvdata->quirks & QUIRK_HID_FN_LOCK) &&
++	    report->id == 0x02 && size >= 9) {
++		const u8 chord = BIT(1) | BIT(3);	/* Left Shift, Left GUI */
++		u8 mods = data[1];
++		bool f23 = false;
++		int i;
++
++		for (i = 3; i < 9; i++)
++			if (data[i] == 0x72)
++				f23 = true;
++
++		if (f23 && !drvdata->copilot_mask && (mods & chord) == chord)
++			drvdata->copilot_mask = chord & ~drvdata->kbd_mods_prev;
++
++		if (drvdata->copilot_mask) {
++			if (!f23 && !(mods & drvdata->copilot_mask)) {
++				drvdata->copilot_mask = 0;
++			} else {
++				data[1] = (mods & ~drvdata->copilot_mask) | BIT(4);
++				for (i = 3; i < 9; i++)
++					if (data[i] == 0x72)
++						data[i] = 0;
++			}
++		}
++		if (!drvdata->copilot_mask)
++			drvdata->kbd_mods_prev = mods;
++	}
+ 	if (drvdata->quirks & QUIRK_ROG_NKEY_KEYBOARD) {
+ 		if (report->id == FEATURE_KBD_REPORT_ID) {
+ 			/*
+@@ -1274,6 +1317,8 @@
+ 		case 0xe2: /* Mute */
+ 		case 0xe9: /* Volume up */
+ 		case 0xea: /* Volume down */
++		case 0x6f: /* Display brightness up: the 0B05:4B42 sends it here */
++		case 0x70: /* Display brightness down */
+ 			return 0;
+ 		default:
+ 			/* Ignore dummy Consumer usages which make the

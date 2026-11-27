@@ -1,0 +1,127 @@
+From: asus-proart-p16-n1x <noreply@localhost>
+Subject: [PATCH] wifi: mt76: mt7925: send the hardware's sequence number in
+ ADDBA requests
+
+On the ASUS ProArt P16 (MT7925, firmware 20260605 and
+20260813) against a MikroTik hAP ax2, uplink traffic on TID 0 stalled for
+seconds to a minute while the link stayed associated: 10-30 % ping loss to
+the router over two hours.
+
+The AP deleted the TX block-ack session with DELBA reason 38
+(QSTA_REQUIRE_SETUP) about 0.1 s after every ADDBA handshake, and the
+driver set it up again at once: 483 sessions in 145 s. An AP does that
+when the data frames are 2048 or more sequence numbers away from the
+window start it was given.
+
+The hardware assigns the sequence numbers of data frames; its per-TID
+counter shows up in TXS reports. The loop occurred exactly while that
+counter was 2048 or higher and a session was started, and it could be
+produced on demand with a flood ping. Two things are wrong:
+
+- mac80211 fills the ADDBA request's starting sequence number from its
+  own counter, which stands still while the hardware numbers the frames.
+- The driver marks ADDBA requests with MT_TX_ADDBA, and the firmware
+  then rewrites that number. What it puts on air is no better: with the
+  right number supplied by the driver the loop stayed.
+
+Stop marking ADDBA requests, track the hardware's sequence number per
+TID from TXS, and use it as the starting sequence number.
+
+Tested: counter walked 923 -> 3927 -> wrap -> 1327 with forced session
+restarts: 0 % loss, no DELBA loop (before: 43-47 % loss above 2048).
+---
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7925/mac.c b/drivers/net/wireless/mediatek/mt76/mt7925/mac.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7925/mac.c	2026-11-14 21:16:37.320403579 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7925/mac.c	2026-11-14 22:08:35.498271013 +0100
+@@ -659,7 +659,6 @@
+ 			    struct ieee80211_key_conf *key)
+ {
+ 	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+-	struct ieee80211_mgmt *mgmt = (struct ieee80211_mgmt *)skb->data;
+ 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+ 	bool multicast = is_multicast_ether_addr(hdr->addr1);
+ 	u8 tid = skb->priority & IEEE80211_QOS_CTL_TID_MASK;
+@@ -667,12 +666,14 @@
+ 	u8 fc_type, fc_stype;
+ 	u32 val;
+ 
+-	if (ieee80211_is_action(fc) &&
+-	    skb->len >= IEEE80211_MIN_ACTION_SIZE + 1 &&
+-	    mgmt->u.action.category == WLAN_CATEGORY_BACK &&
+-	    mgmt->u.action.u.addba_req.action_code == WLAN_ACTION_ADDBA_REQ)
+-		tid = MT_TX_ADDBA;
+-	else if (ieee80211_is_mgmt(hdr->frame_control))
++	/* ADDBA requests are not marked MT_TX_ADDBA: the firmware then rewrites
++	 * their starting sequence number, and what it puts on air is wrong
++	 * once the hardware's counter for the TID is 2048 or higher. The AP
++	 * drops the session's frames as out of window and deletes the session
++	 * (DELBA, reason 38), over and over, until the counter wraps.
++	 * mt7925_ampdu_action() supplies the hardware's number instead.
++	 */
++	if (ieee80211_is_mgmt(hdr->frame_control))
+ 		tid = MT_TX_NORMAL;
+ 
+ 	val = FIELD_PREP(MT_TXD1_HDR_FORMAT, MT_HDR_FORMAT_802_11) |
+@@ -1052,6 +1053,21 @@
+ 
+ 	mlink = container_of(wcid, struct mt792x_link_sta, wcid);
+ 
++	/* The hardware assigns the sequence numbers of QoS data frames, so
++	 * mac80211's per-TID counter says nothing about them. Remember the last
++	 * one reported per TID for the next ADDBA request, see
++	 * mt7925_ampdu_action().
++	 */
++	if (!le32_get_bits(txs_data[0], MT_TXS0_TXS_FORMAT) &&
++	    (txs_data[5] & cpu_to_le32(MT_TXS5_F0_QOS)) && mlink->sta) {
++		struct mt792x_link_sta *deflink = &mlink->sta->deflink;
++		u8 tid = le32_get_bits(txs_data[0], MT_TXS0_TID);
++
++		WRITE_ONCE(deflink->tx_hw_sn[tid],
++			   le32_get_bits(txs_data[1], MT_TXS1_SEQNO));
++		set_bit(tid, &deflink->tx_hw_sn_valid);
++	}
++
+ 	mt7925_mac_add_txs_skb(dev, wcid, pid, txs_data);
+ 	if (!wcid->sta)
+ 		goto out;
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt7925/main.c b/drivers/net/wireless/mediatek/mt76/mt7925/main.c
+--- a/drivers/net/wireless/mediatek/mt76/mt7925/main.c	2026-11-14 21:16:37.320502123 +0100
++++ b/drivers/net/wireless/mediatek/mt76/mt7925/main.c	2026-11-14 22:08:35.498199669 +0100
+@@ -871,6 +871,7 @@
+ 	mlink->wcid.idx = idx;
+ 	mlink->wcid.tx_info |= MT_WCID_TX_INFO_SET;
+ 	mlink->last_txs = jiffies;
++	mlink->tx_hw_sn_valid = 0;
+ 	mlink->wcid.link_id = link_sta->link_id;
+ 	mlink->wcid.link_valid = !!link_sta->sta->valid_links;
+ 	mlink->sta = msta;
+@@ -1280,6 +1281,15 @@
+ 		mt7925_mcu_uni_tx_ba(dev, params, false);
+ 		break;
+ 	case IEEE80211_AMPDU_TX_START:
++		/* mac80211 puts params->ssn into the ADDBA request as the start
++		 * of the recipient's window, from its own sequence counter. That
++		 * counter stands still while the hardware numbers the frames,
++		 * so use the last number the hardware reported.
++		 */
++		if (tid < IEEE80211_NUM_UPS &&
++		    test_bit(tid, &msta->deflink.tx_hw_sn_valid))
++			params->ssn = (READ_ONCE(msta->deflink.tx_hw_sn[tid]) + 1) &
++				      IEEE80211_MAX_SN;
+ 		set_bit(tid, &msta->deflink.wcid.ampdu_state);
+ 		ret = IEEE80211_AMPDU_TX_START_IMMEDIATE;
+ 		break;
+diff -urN a/drivers/net/wireless/mediatek/mt76/mt792x.h b/drivers/net/wireless/mediatek/mt76/mt792x.h
+--- a/drivers/net/wireless/mediatek/mt76/mt792x.h	2026-04-12 22:48:06.000000000 +0200
++++ b/drivers/net/wireless/mediatek/mt76/mt792x.h	2026-11-14 22:08:35.497830117 +0100
+@@ -103,6 +103,10 @@
+ 
+ 	unsigned long last_txs;
+ 
++	/* last sequence number the hardware reported per TID (TXS) */
++	u16 tx_hw_sn[IEEE80211_NUM_UPS];
++	unsigned long tx_hw_sn_valid;
++
+ 	struct mt76_connac_sta_key_conf bip;
+ 
+ 	struct mt792x_sta *sta;

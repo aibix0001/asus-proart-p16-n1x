@@ -1,0 +1,39 @@
+--- a/kernel-open/nvidia-uvm/uvm_hmm.c	2026-11-15 10:23:08.475019874 +0100
++++ b/kernel-open/nvidia-uvm/uvm_hmm.c	2026-11-15 10:23:08.487947551 +0100
+@@ -4039,10 +4039,19 @@
+     // remote mapping.
+     // TODO: Bug 3660968: add support for file-backed migrations.
+     // TODO: Bug 3368756: add support for transparent huge page migrations.
++    // Linux 7.4 dropped VM_SPECIAL and renamed
++    // is_vm_hugetlb_page() to vma_is_hugetlb().
++#ifndef VM_SPECIAL
++#define VM_SPECIAL (VM_IO | VM_DONTEXPAND | VM_PFNMAP | VM_MIXEDMAP)
++#endif
+     return !vma_is_anonymous(vma) ||
+            (vma->vm_flags & VM_SPECIAL) ||
+            vma_is_dax(vma) ||
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
++           vma_is_hugetlb(vma);
++#else
+            is_vm_hugetlb_page(vma);
++#endif
+ }
+ 
+ static NV_STATUS hmm_ats_pte_snapshot_locked(uvm_va_block_t *va_block,
+--- a/kernel-open/nvidia-drm/nvidia-drm-drv.c	2026-11-15 10:24:20.864731261 +0100
++++ b/kernel-open/nvidia-drm/nvidia-drm-drv.c	2026-11-15 10:24:20.886421944 +0100
+@@ -64,8 +64,14 @@
+ #endif
+ 
+ #if defined(NV_DRM_FBDEV_AVAILABLE)
++#include <linux/version.h>
++/* Linux 7.4 moved this header to drm/clients/drm_fbdev_helper.h */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
++#include <drm/clients/drm_fbdev_helper.h>
++#else
+ #include <drm/drm_fb_helper.h>
+ #endif
++#endif
+ 
+ #if defined(NV_DRM_DRM_CLIENT_SETUP_H_PRESENT)
+ #include <drm/drm_client_setup.h>

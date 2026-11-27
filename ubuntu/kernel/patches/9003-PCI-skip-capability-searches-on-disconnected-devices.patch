@@ -1,0 +1,47 @@
+From: asus-proart-p16-n1x <noreply@localhost>
+Subject: [PATCH] PCI: skip capability searches on disconnected devices
+
+
+The capability searches read config space with pci_bus_read_config_*() and so miss the
+pci_dev_is_disconnected() check of pci_read_config_*(). After a Thunderbolt surprise removal
+they read hardware that is gone, with interrupts off, for 23-39 s in total.
+---
+diff --git a/drivers/pci/pci.c b/drivers/pci/pci.c
+index f85256413c..236020de78 100644
+--- a/drivers/pci/pci.c
++++ b/drivers/pci/pci.c
+@@ -420,6 +420,9 @@ static u8 __pci_find_next_cap(struct pci_bus *bus, unsigned int devfn,
+ 
+ u8 pci_find_next_capability(struct pci_dev *dev, u8 pos, int cap)
+ {
++	if (pci_dev_is_disconnected(dev))
++		return 0;
++
+ 	return __pci_find_next_cap(dev->bus, dev->devfn,
+ 				   pos + PCI_CAP_LIST_NEXT, cap);
+ }
+@@ -468,6 +471,9 @@ u8 pci_find_capability(struct pci_dev *dev, int cap)
+ {
+ 	u8 pos;
+ 
++	if (pci_dev_is_disconnected(dev))
++		return 0;
++
+ 	pos = __pci_bus_find_cap_start(dev->bus, dev->devfn, dev->hdr_type);
+ 	if (pos)
+ 		pos = __pci_find_next_cap(dev->bus, dev->devfn, pos, cap);
+@@ -519,6 +525,14 @@ u16 pci_find_next_ext_capability(struct pci_dev *dev, u16 start, int cap)
+ 	if (dev->cfg_size <= PCI_CFG_SPACE_SIZE)
+ 		return 0;
+ 
++	/*
++	 * The reads below bypass the check in pci_read_config_*(). A device
++	 * that pciehp marked disconnected must not be read: the access goes
++	 * to hardware that is gone and blocks with interrupts off.
++	 */
++	if (pci_dev_is_disconnected(dev))
++		return 0;
++
+ 	return PCI_FIND_NEXT_EXT_CAP(pci_bus_read_config, start, cap,
+ 				     NULL, dev->bus, dev->devfn);
+ }

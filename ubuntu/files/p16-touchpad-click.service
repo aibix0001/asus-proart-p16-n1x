@@ -1,0 +1,7 @@
+[Unit]
+Description=P16 touchpad click filter (HID-BPF, earlier tests)
+# Started by 91-p16-touchpad-click.rules whenever the touchpad binds.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/p16-touchpad-click load
