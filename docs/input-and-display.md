@@ -64,6 +64,26 @@ gdctl set --persistent --logical-monitor --primary --scale 2.5 \
 
 The conversion uses the factory EDID values, not a measured calibration. Each monitor layout in `monitors.xml` keeps its own color mode, so set it again when a dock monitor is attached.
 
+## Two monitors behind a dock
+
+Tested with a Dell WD22TB4 and two 2560×1440 monitors behind a KVM switch. Both monitors share one DisplayPort link to the dock (MST). With the stock driver one monitor often stayed black while its LED showed a signal, or came up at 1080p. Two separate faults caused it:
+
+- **Compression on every stream.** NVIDIA's DisplayPort library compresses (DSC) every MST stream as soon as the dock can decompress, even when the mode fits uncompressed. Patch 0013 tries uncompressed first and compresses only when the mode needs it.
+- **A too narrow link from the dock to a monitor.** The link from the laptop to the dock trained at full width in every measurement. The dock trains its own link to each monitor, and after a mode change, a replug or a wake it sometimes uses 1 or 2 lanes instead of 4. Two lanes at HBR carry 1080p60 but not 1440p60, so the monitor stays black or falls back to 1080p. Patch 0014 reads the link the dock trained to each monitor, 3 s after every mode set and then every 10 s. If it is too narrow, it sets the streams up again, up to 8 times.
+
+0014 logs to the kernel log without the NVIDIA debug option:
+
+```bash
+journalctl -k --grep "MST sink link"
+# DP-CONN> MST sink link 0.1: 1 lane(s) at LINK_BW 0x0a, 2160 Mb/s for a stream of 7104 Mb/s, setting the streams up again (retry 1)
+# DP-CONN> MST sink link 0.1: 1 lane(s) at LINK_BW 0x0a, 2160 Mb/s for a stream of 7104 Mb/s, setting the streams up again (retry 2)
+# DP-CONN> MST sink links good again after 2 retries
+```
+
+`giving up` in that log means the dock kept the narrow link after 8 tries. The next mode change or a replug of the dock starts a new round.
+
+Store the dock layout at 2560×1440@75 rather than @60. Now and then a monitor behind the dock reports a reduced fallback EDID (1080p preferred, cause not pinned down). 2560×1440@75 is in both EDIDs, @60 only in the full one, so a layout at 60 Hz falls apart whenever the fallback EDID shows up. Replugging the dock brings the full EDID back.
+
 ## Fonts on a 3840×2400 panel
 
 - **GRUB** draws its menu at native resolution with a 16 px font, about 1.4 mm tall. `sudo ubuntu/grub-font/install.sh [size]` builds a 48 px DejaVu Sans Mono font and sets `GRUB_FONT`. This only works with Secure Boot off: with it on, GRUB only loads fonts embedded in its signed image.

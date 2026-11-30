@@ -1,12 +1,13 @@
 # Thunderbolt / USB4
 
-Tested with a Dell Thunderbolt dock, a Thunderbolt 3 enclosure (Titan Ridge) with an Intel 82599 dual SFP+ 10 GbE card (`ixgbe`), and an NVMe enclosure.
+Tested with a Dell WD22TB4 Thunderbolt dock (USB, two DisplayPort monitors, charging, a 10 GbE enclosure chained behind it), a Thunderbolt 3 enclosure (Titan Ridge) with an Intel 82599 dual SFP+ 10 GbE card (`ixgbe`), and an NVMe enclosure.
 
 ## Requirements
 
 - A kernel with the N1X USB4 host-router driver (`thunderbolt_platform`); see [kernels](kernels.md). Three of the four host interfaces (`NVDA8100:00`–`02`) bind; the firmware disables the fourth.
 - USB4 not released to the firmware. Both kernels here keep it by default. `power_wrap_drv.usb4_release=1` releases it, which saves about 1 W asleep but disables USB4 until the next boot (see [suspend](suspend.md#sleep-power)).
 - `pci=hpbussize=0x20` on the kernel command line. The firmware gives each USB4 tunnel Root Port a single bus number, so anything behind a dock fails with "No bus number available for hot-added bridge". `ubuntu/kernel/install.sh` sets it in `/etc/default/grub.d/90-p16-usb4.cfg`.
+- `hpmmiosize=32M,hpmmioprefsize=2G` in the same `pci=` option. Each tunnel Root Port otherwise reserves only 2 MB of memory for hot-plug. A dock's PCIe switch uses that up, and a device chained behind the dock gets no memory: "can't assign; no space", then the driver fails (`ixgbe ... failed with error -5`). Without a reboot, `echo 1 > /sys/bus/pci/devices/<dock upstream port>/remove` and `echo 1 > /sys/class/pci_bus/<root port bus>/rescan` pack it in until the next plug-in.
 
 ```bash
 ls /sys/bus/thunderbolt/devices/      # domain0..2, plus devices when plugged in

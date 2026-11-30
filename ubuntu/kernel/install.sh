@@ -6,7 +6,9 @@
 #     620 (ubuntu/nvidia) when installed, else Ubuntu's 615
 #  3. pci=hpbussize=0x20: the firmware gives each USB4 tunnel Root Port a single bus
 #     number, so a dock's or NIC's PCIe switch fails with "No bus number available for
-#     hot-added bridge" and nothing behind it enumerates
+#     hot-added bridge" and nothing behind it enumerates.
+#     hpmmiosize=32M,hpmmioprefsize=2G: the default 2 MB memory reserve is used up by a
+#     dock's PCIe switch, so a device chained behind the dock gets no BARs ("can't assign; no space")
 #  4. Boot it once (grub-reboot); after checking it, make it the default with
 #     DEFAULT=1 or: grub-set-default '<id printed below>'
 #
@@ -34,10 +36,11 @@ else
 fi
 dkms status nvidia | grep -q "$KREL.*installed" || { echo "nvidia DKMS module missing for $KREL"; exit 1; }
 
-echo "== 3/4 Kernel parameter pci=hpbussize=0x20"
+echo "== 3/4 Kernel parameter pci=hpbussize=0x20,hpmmiosize=32M,hpmmioprefsize=2G"
 cat > /etc/default/grub.d/90-p16-usb4.cfg <<'EOF'
-# room for bus numbers behind the N1X USB4 tunnel ports (Thunderbolt docks/NICs)
-GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT pci=hpbussize=0x20"
+# room for bus numbers and memory behind the N1X USB4 tunnel ports
+# (Thunderbolt docks/NICs, also devices chained behind a dock)
+GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT pci=hpbussize=0x20,hpmmiosize=32M,hpmmioprefsize=2G"
 EOF
 update-grub
 

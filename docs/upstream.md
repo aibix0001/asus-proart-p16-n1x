@@ -13,6 +13,6 @@ Fixes from this repo that belong in other projects. Links are added as things ar
 
 Already reported elsewhere, not duplicated:
 
-- NVIDIA GB20B suspend: NVIDIA/open-gpu-kernel-modules#1577 (the 0010 patch here).
+- NVIDIA GB20B suspend: NVIDIA/open-gpu-kernel-modules#1577 (the 0010 patch here). The newer 620.70.10 and 620.73.04 still mark power management unsupported on GB20B/GB20C, so 0010 is still needed with them.
 - Missing `lsp-plugins-lv2`: proart-p16-linux PR #5.
 - USB4 on GB10: disabled by NVIDIA on purpose (NV-Kernels#598).

@@ -6,6 +6,8 @@ The P16 sleeps in s2idle; "deep" never resumes. proart-p16-linux sets s2idle in 
 
 On `7.3.4-p16s`, a lid-closed sleep holds with no self-wake. The fans and the power LED stop, and resume takes about 0.25 s. Checked after every resume: GPU at P8 and CUDA working, the Thunderbolt devices and the 10 GbE link with its IP address, the touchpad filter, the color mode and the backlight. Speakers and microphone worked after every sleep. The headphone jack is not tested after sleep.
 
+Sleep with the Dell WD22TB4 dock attached works as well: 20 minutes asleep, and after the wake the dock's USB devices, the 10 GbE enclosure behind it and both monitors were back. One monitor link came back at 1 lane; NVIDIA patch 0014 set it up again after 2 retries (see [Two monitors behind a dock](input-and-display.md#two-monitors-behind-a-dock)).
+
 ## Fans in s2idle
 
 The EC only stops the fans when it gets the Modern Standby notifications (PEPD `_DSM` `11e00d56-…`: display off `0xb7`, Modern Standby entry `0x9a`, LPS0 entry `0xae`, then the exits `0xaf`, `0x9b`, `0xb8`). The arm64 kernel never calls that `_DSM`.

@@ -1,0 +1,141 @@
+Subject: [PATCH] displayport: use DSC on an MST link only when the mode needs it
+
+On an MST link the DisplayPort library compresses every stream to 10 bpp
+as soon as the branch device can decode DSC, whether the mode fits
+without it or not (compoundQueryAttachMST: "For now, we will keep a pre
+defined value for bitsPerPixel for MST = 10").
+
+Behind a Dell WD22TB4 on a USB4 port of the ASUS ProArt P16 (N1x), with
+two AOC Q27P2W at 2560x1440@60, the branch in the dock then decodes DSC
+for both streams and the second monitor stays black. One stream at
+2560x1440 and one at 1920x1080 show a picture. The tunnelled link is
+HBR3 x4: each compressed stream takes 7 of the 63 time slots, and both
+fit uncompressed in 36.
+
+Try the mode without DSC first when the client left the choice to the
+library, and go on with DSC as before when it does not fit. A failed
+attempt puts back what compoundQueryAttachMSTGeneric changed in the
+compound query, because that function does not undo all of it itself.
+---
+--- a/src/common/displayport/inc/dp_connectorimpl.h	2026-11-29 11:15:32.038411295 +0100
++++ b/src/common/displayport/inc/dp_connectorimpl.h	2026-11-29 11:15:32.052605796 +0100
+@@ -605,6 +605,15 @@
+             DP_IMP_ERROR *pErrorCode = NULL            // Error Status code
+         );
+ 
++        // CQA MST without DSC; leaves the compound query untouched if the mode does not fit
++        bool compoundQueryAttachMSTWithoutDsc
++        (
++            Group * target,
++            const DpModesetParams &modesetParams,       // Modeset info
++            const CompoundQueryAttachMSTInfo &info,     // local info, not changed
++            DscParams *pDscParams                       // DSC parameters
++        );
++
+         // General part of CQA MST for DSC/non-DSC
+         virtual bool compoundQueryAttachMSTGeneric
+         (
+--- a/src/common/displayport/src/dp_connectorimpl.cpp	2026-11-29 11:15:32.039800766 +0100
++++ b/src/common/displayport/src/dp_connectorimpl.cpp	2026-11-29 11:15:32.053167507 +0100
+@@ -1846,6 +1846,21 @@
+ 
+     if (compoundQueryAttachMSTIsDscPossible(target, modesetParams, pDscParams))
+     {
++        //
++        // Use DSC on an MST link only when the mode does not fit without it.
++        // The code below compresses every stream to 10 bpp as soon as the
++        // branch can decode DSC. A Dell WD22TB4 behind a USB4 tunnel
++        // (HBR3 x4) then leaves the second of two 2560x1440 monitors black,
++        // although both streams fit uncompressed in 36 of the 63 time slots.
++        //
++        if ((pDscParams->forceDsc == DSC_DEFAULT) &&
++            (modesetParams.modesetInfo.mode != DSC_DUAL) &&
++            (pDscParams->bitsPerPixelX16 == 0U) &&
++            compoundQueryAttachMSTWithoutDsc(target, modesetParams, localInfo, pDscParams))
++        {
++            return true;
++        }
++
+         unsigned int forceDscBitsPerPixelX16 = pDscParams->bitsPerPixelX16;
+         result = compoundQueryAttachMSTDsc(target, modesetParams, &localInfo,
+                                            pDscParams, pErrorCode);
+@@ -1909,6 +1924,79 @@
+                                          pDscParams, pErrorCode);
+ }
+ 
++//
++// Try the mode on the MST link without DSC. On success the stream is accounted
++// for in the compound query as compoundQueryAttachMSTGeneric leaves it. If the
++// mode does not fit, everything that function changed is put back, so that the
++// caller can go on with DSC.
++//
++bool ConnectorImpl::compoundQueryAttachMSTWithoutDsc
++(
++    Group * target,
++    const DpModesetParams &modesetParams,       // Modeset info
++    const CompoundQueryAttachMSTInfo &info,     // local info, not changed
++    DscParams *pDscParams                       // DSC parameters
++)
++{
++    enum { MAX_SAVED_DEVICES = 32 };
++    struct
++    {
++        DeviceImpl * dev;
++        unsigned     timeslots;
++        unsigned     allocatedForIndex;
++    } saved[MAX_SAVED_DEVICES];
++    unsigned numSaved = 0;
++
++    DeviceImpl * nativeDev = this->findDeviceInList(Address());
++    if (nativeDev && nativeDev->getMaxUncompressedPixelRateValid() &&
++        ((nativeDev->getMaxUncompressedPixelRate()*PCLK_MHZ_TO_HZ) < modesetParams.modesetInfo.pixelClockHz))
++    {
++        return false;
++    }
++
++    if (!compoundQueryResult)
++    {
++        return false;
++    }
++
++    for (Device * d = target->enumDevices(0); d; d = target->enumDevices(d))
++    {
++        for (DeviceImpl * tail = (DeviceImpl *)d; tail; tail = (DeviceImpl *)tail->getParent())
++        {
++            if (numSaved == MAX_SAVED_DEVICES)
++            {
++                return false;
++            }
++            saved[numSaved].dev               = tail;
++            saved[numSaved].timeslots         = tail->bandwidth.compound_query_state.timeslots_used_by_query;
++            saved[numSaved].allocatedForIndex = tail->bandwidth.compound_query_state.bandwidthAllocatedForIndex;
++            numSaved++;
++        }
++    }
++
++    unsigned savedLinkPBN   = compoundQueryLocalLinkPBN;
++    bool     savedEnableDsc = pDscParams->bEnableDsc;
++    CompoundQueryAttachMSTInfo plainInfo = info;
++
++    pDscParams->bEnableDsc = false;
++    plainInfo.localModesetInfo = modesetParams.modesetInfo;
++
++    if (compoundQueryAttachMSTGeneric(target, modesetParams, &plainInfo, pDscParams, NULL))
++    {
++        return true;
++    }
++
++    for (unsigned i = 0; i < numSaved; i++)
++    {
++        saved[i].dev->bandwidth.compound_query_state.timeslots_used_by_query    = saved[i].timeslots;
++        saved[i].dev->bandwidth.compound_query_state.bandwidthAllocatedForIndex = saved[i].allocatedForIndex;
++    }
++    compoundQueryLocalLinkPBN = savedLinkPBN;
++    compoundQueryResult       = true;
++    pDscParams->bEnableDsc    = savedEnableDsc;
++    return false;
++}
++
+ bool ConnectorImpl::compoundQueryAttachMSTIsDscPossible
+ (
+     Group * target,

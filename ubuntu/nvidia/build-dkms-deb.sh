@@ -14,7 +14,7 @@
 set -euo pipefail
 
 VER=620.70.06
-REV=3                                   # bump when the patch set changes
+REV=7                                   # bump when the patch set changes
 SRC_SHA512=fcf9d9640fe8d0a282e92471371dd35ab5b78d0ee40388e32a9c23211d52d793dbee5228599c22e6d5939169f3ce5b9854cea060e05e5262b9cebb865ad33df3
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -36,7 +36,7 @@ echo "$SRC_SHA512  $TARBALL" | sha512sum -c -
 rm -rf src && mkdir src
 tar -xJf "$TARBALL" -C src --strip-components=1
 
-echo "== 2/4 Patches 0003-0010"
+echo "== 2/4 Patches 0003-0010, 0013, 0014"
 for p in "$PATCHES"/00*.patch; do
 	patch -d src -p1 --batch --forward --no-backup-if-mismatch -s < "$p"
 	echo "  $(basename "$p")"
@@ -79,9 +79,11 @@ Section: kernel
 Priority: optional
 Description: NVIDIA $VER open kernel modules (DKMS) with the N1X patches
  Full NVIDIA-kernel-module-source $VER, built from source by DKMS, with
- Patches 0003-0010 for the NVIDIA N1X (ASUS ProArt P16):
+ Patches 0003-0010, 0013 and 0014 for the NVIDIA N1X (ASUS ProArt P16):
  OLED brightness over AUX, USB4 dock displays, DP link retraining, an nvkms
- leak fix, USB-C connector type, suspend on GB20B/GB20C (0010), and the
+ leak fix, USB-C connector type, suspend on GB20B/GB20C (0010), no DSC on
+ an MST link when the mode fits without it (0013), a retry when a dock trained
+ a too small link to a monitor (0014), and the
  build fixes for Linux 7.4.
 EOF
 cat > "$ROOT/DEBIAN/postinst" <<EOF

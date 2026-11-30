@@ -35,7 +35,7 @@ Ubuntu's `linux-nvidia` 7.0.0-1025.26 was the newest on 14 Nov 2026; `resolute-p
 3. Config: `/boot/config-7.0.0-1025-nvidia` + `CONFIG_USB4_PLATFORM_NHI=m`, trusted-key files cleared. Without a Rust toolchain three Rust drivers drop out; none exists on the P16.
 4. `make bindeb-pkg LOCALVERSION=-1025-p16usb4`, same GCC as Ubuntu (15.2.0).
 
-`PREPARE_ONLY=1` stops after patching. `install.sh` adds `pci=hpbussize=0x20` (see [Thunderbolt](thunderbolt.md)), boots the kernel once, and makes it the default only with `DEFAULT=1`.
+`PREPARE_ONLY=1` stops after patching. `install.sh` adds `pci=hpbussize=0x20,hpmmiosize=32M,hpmmioprefsize=2G` (see [Thunderbolt](thunderbolt.md)), boots the kernel once, and makes it the default only with `DEFAULT=1`.
 
 For a newer Ubuntu kernel, bump `UBU_VER`/`UBU_ABI` in `build.sh` and `KREL` in `install.sh`, then run `PREPARE_ONLY=1` first. Once Ubuntu ships `CONFIG_USB4_PLATFORM_NHI`, this kernel is no longer needed.
 

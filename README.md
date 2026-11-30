@@ -52,7 +52,7 @@ sudo ubuntu/hid-asus-proart/install.sh    # brightness keys, Copilot key as Righ
 |---|---|
 | `ubuntu/kernel/` | Ubuntu's `linux-nvidia` 7.0.14 plus the N1X USB4 driver, the Wi-Fi fix and the PCI unplug fix, as `.deb` packages |
 | `ubuntu/kernel-matrix/` | tools to port the Omarchy N1X series to mainline 7.3.4 / 7.4-rc and build it as Ubuntu `.deb` packages, plus the Wi-Fi, GPU and Thunderbolt test scripts |
-| `ubuntu/nvidia/` | NVIDIA 620.70.06 open modules from full source with N1X patches 0003–0010, as a DKMS `.deb`; CUDA install |
+| `ubuntu/nvidia/` | NVIDIA 620.70.06 open modules from full source with N1X patches 0003–0010, 0013 and 0014, as a DKMS `.deb`; CUDA install |
 | `ubuntu/proart-battery/` | patch for proart-p16-linux's `proart_battery`: Modern Standby notifications that actually hold sleep |
 | `ubuntu/wake-timer/` | `n1x_wake_timer` (from amurgola, GPL-2.0) with a P16 DMI match and a sleep hook |
 | `ubuntu/touchpad/`, `touchpad/` | HID-BPF click filter for the PixArt haptic pad |

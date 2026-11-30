@@ -1,6 +1,6 @@
 # NVIDIA 620 and CUDA
 
-proart-p16-linux installs Ubuntu's NVIDIA 615. This repo replaces it with 620.70.06 and the N1X patches 0003–0010 (`ubuntu/nvidia/patches/`), the set Omarchy ships:
+proart-p16-linux installs Ubuntu's NVIDIA 615. This repo replaces it with 620.70.06 and N1X patches (`ubuntu/nvidia/patches/`): 0003–0010 are the set Omarchy ships, 0013 and 0014 are from this repo:
 
 | Patch | What |
 |---|---|
@@ -10,6 +10,8 @@ proart-p16-linux installs Ubuntu's NVIDIA 615. This repo replaces it with 620.70
 | 0008 | nvkms semaphore callback leak |
 | 0009 | USB-C connectors reported as DisplayPort |
 | 0010 | allow suspend on GB20B/GB20C |
+| 0013 | two monitors on one dock link: compress (DSC) only when the mode does not fit uncompressed |
+| 0014 | set the streams up again when the dock trained a too small link to a monitor (black monitor, LED on) |
 
 ## Why build from source
 

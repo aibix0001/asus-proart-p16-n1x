@@ -1,0 +1,308 @@
+Subject: [PATCH] displayport: set MST streams up again when a branch trained a
+ too small link to its sink
+
+A branch behind a USB4 DP tunnel trains its own link to each sink when a
+stream starts, and again when the sink comes back from standby or was
+switched off and on. Behind a Dell WD22TB4 on the ASUS ProArt P16 (N1x),
+with a KVM switch between the dock and two AOC Q27P2W, the dock's MST hub
+ends up with one or two lanes at 2.7 Gb/s after about one modeset in
+four, where it reaches four lanes at other times. A 2560x1440 stream does
+not fit then: the monitor stays black with its link up (power LED on).
+The link from the GPU to the dock reads good and counts no errors, so
+nothing raises an IRQ_HPD, and the state stays.
+
+The sink's LINK_BW_SET and LANE_COUNT_SET, read through the branch with
+REMOTE_DPCD_READ, show it: 0x0a 0x84 when the picture is there, 0x0a 0x81
+or 0x0a 0x82 when the monitor is black. A camera on both monitors agreed
+with that in every check.
+
+Three seconds after each modeset on a tunnelled 8b/10b MST link, and then
+every ten seconds while streams are attached, read those two registers of
+every sink that shows an uncompressed stream. If the link cannot carry
+the stream, set all streams up again in flush mode at the same link
+configuration, as the IRQ link-loss path does; the branch then trains
+again. Check again 2.5 s later, up to eight times; after that only keep
+reading, and start over once the links are good again. In 11 mode changes
+the retry ended with four lanes on both monitors every time, after at most
+four retries.
+
+Retries, giving up and recovery are logged also when NVKMS debug logging
+is off (new dpLog()), so that the user, or a daemon reading the kernel
+log, can see them. The per-check line stays a debug message.
+
+POWER_DOWN_PHY and POWER_UP_PHY for the port alone were tried first and
+are not enough: the branch trains again, but stayed at one or two lanes
+eight times in a row, and once left the monitor dark with four lanes.
+---
+--- a/src/common/displayport/inc/dp_auxdefs.h	2026-11-30 12:38:37.212216974 +0100
++++ b/src/common/displayport/inc/dp_auxdefs.h	2026-11-30 12:39:16.300952736 +0100
+@@ -96,6 +96,20 @@
+ #define DP_TUNNEL_LINK_SYMBOL_ERROR_LIMIT       0x1000
+ #define DP_TUNNEL_LINK_MAX_RETRAINS             3
+ 
++//
++// On a USB4-tunnelled MST link, read the link configuration of every sink
++// through its branch this long after a modeset, and then at the poll interval
++// while streams are attached: a monitor that was switched off and on, or woke
++// from standby, gets a new link from the branch without a modeset. If the
++// branch trained a link that cannot carry the stream, set the streams up again
++// and check again after the retry delay, up to the retry count; after that,
++// only report until the link is good again.
++//
++#define DP_MST_SINK_LINK_CHECK_DELAY_MS         3000
++#define DP_MST_SINK_LINK_RETRY_DELAY_MS         2500
++#define DP_MST_SINK_LINK_POLL_MS                10000
++#define DP_MST_SINK_LINK_MAX_RETRIES            8
++
+ #define DPCD_OUI_NVIDIA                         0x00044B
+ 
+ //
+--- a/src/common/displayport/inc/dp_connectorimpl.h	2026-11-30 12:38:37.212331966 +0100
++++ b/src/common/displayport/inc/dp_connectorimpl.h	2026-11-30 12:38:41.304155868 +0100
+@@ -344,6 +344,13 @@
+         //
+         unsigned    tunnelLinkRetrains;
+ 
++        //
++        // Times the streams of an MST link were set up again since the last
++        // modeset because a branch had trained a too small link to its sink
++        // (see checkMstSinkLinks()).
++        //
++        unsigned    mstSinkLinkRetries;
++
+         // Force max link config during mode-set for DP compliance testing devices
+         bool        bForceMaxLinkConfig;
+ 
+@@ -650,6 +657,7 @@
+         char tagDpBwAllocationChanged;
+         char tagHDCPStreamEncrEnable;
+         char tagCheckTunnelLinkErrors;
++        char tagCheckMstSinkLinks;
+ 
+         //
+         //  Enable disable TMDS mode
+@@ -668,6 +676,18 @@
+         //
+         void checkTunnelLinkErrors();
+ 
++        //
++        //  Set the streams of a USB4-tunnelled MST link up again if a branch
++        //  trained a link to its sink that cannot carry the stream.
++        //
++        void checkMstSinkLinks();
++
++        //  Bits per pixel of an uncompressed stream, from its ModesetInfo.
++        virtual unsigned mstStreamBitsPerPixel(const ModesetInfo & modesetInfo)
++        {
++            return modesetInfo.depth;
++        }
++
+         // Generate Events.
+         //      useTimer specifies whether we fire the events on the timer
+         //      context, or this context.
+--- a/src/common/displayport/inc/dp_connectorimpl2x.h	2026-11-30 12:38:37.212406366 +0100
++++ b/src/common/displayport/inc/dp_connectorimpl2x.h	2026-11-30 12:38:41.304237404 +0100
+@@ -58,6 +58,7 @@
+                                            DP_IMP_ERROR *pErrorCode = NULL) override;  // Error Status code
+ 
+         bool notifyAttachBegin(Group *target, const DpModesetParams &modesetParams) override;
++        unsigned mstStreamBitsPerPixel(const ModesetInfo & modesetInfo) override;
+ 
+         void notifyAttachEnd(bool modesetCancelled) override;
+         void notifyDetachBegin(Group *target) override;
+--- a/src/common/displayport/inc/dp_hostimp.h	2026-10-31 19:55:31.000000000 +0100
++++ b/src/common/displayport/inc/dp_hostimp.h	2026-11-30 12:39:16.300842048 +0100
+@@ -39,6 +39,9 @@
+ extern "C" void dpDebugBreakpoint();
+ // Note: dpPrint() implementations are expected to append a newline themselves.
+ extern "C" void dpPrint(const char * formatter, ...);
++// Like dpPrintf(), but also when NVKMS debug logging is off: for the few
++// messages a user or a daemon needs to see.
++extern "C" void dpLog(DP_LOG_LEVEL severity, const char * formatter, ...);
+ extern "C" void dpPrintf(DP_LOG_LEVEL severity, const char * formatter, ...)
+ #if defined(__GNUC__)
+     __attribute__ ((format (printf, 2, 3)))
+--- a/src/common/displayport/src/dp_connectorimpl.cpp	2026-11-30 12:38:37.212772734 +0100
++++ b/src/common/displayport/src/dp_connectorimpl.cpp	2026-11-30 12:39:16.301167008 +0100
+@@ -127,6 +127,7 @@
+       bSwAutoReadWarActive(false),
+       bRetrainAfterUnplug(false),
+       tunnelLinkRetrains(0),
++      mstSinkLinkRetries(0),
+       bForceMaxLinkConfig(false),
+       bNoFallbackInPostLQA(false),
+       bIsEncryptionQseValid(true),
+@@ -3436,6 +3437,10 @@
+     {
+         checkTunnelLinkErrors();
+     }
++    else if (tag == &tagCheckMstSinkLinks)
++    {
++        checkMstSinkLinks();
++    }
+     else if (tag == &tagDpBwAllocationChanged)
+     {
+         for (Device * i = enumDevices(0); i; i = enumDevices(i))
+@@ -4838,6 +4843,13 @@
+     hdcpCapsRetries = 0;
+     timer->queueCallback(this, &tagDelayedHdcpCapRead, 2000);
+ 
++    if (hal->isDpInTunnelingSupported() && linkUseMultistream())
++    {
++        mstSinkLinkRetries = 0;
++        timer->cancelCallback(this, &tagCheckMstSinkLinks);
++        timer->queueCallback(this, &tagCheckMstSinkLinks, DP_MST_SINK_LINK_CHECK_DELAY_MS);
++    }
++
+     if (hal->isDpInTunnelingSupported() && !linkUseMultistream())
+     {
+         tunnelLinkRetrains = 0;
+@@ -6479,6 +6491,114 @@
+     timer->queueCallback(this, &tagCheckTunnelLinkErrors, DP_TUNNEL_LINK_CHECK_DELAY_MS);
+ }
+ 
++//
++// A branch behind a USB4 DP tunnel trains its own link to each sink when a
++// stream starts. The MST hub of a Dell WD22TB4, with a KVM switch between it
++// and the monitors, sometimes ends up with one or two lanes at 2.7 Gb/s where
++// it reaches four at other times. The stream does not fit then and the monitor
++// stays black with its link up, and nothing reports it: the link from the GPU
++// to the branch is fine. So read LINK_BW_SET and LANE_COUNT_SET of every sink
++// that shows a stream through its branch once after each modeset. If that
++// link cannot carry the stream, set all streams up again, as the IRQ link-loss
++// path does, which makes the branch train again.
++//
++void ConnectorImpl::checkMstSinkLinks()
++{
++    bool attached = false;
++
++    if (!connectorActive || !previousPlugged || !intransitionGroups.isEmpty() ||
++        !hal->isDpInTunnelingSupported() || !linkUseMultistream() ||
++        !isLinkActive() || activeLinkConfig.bIs128b132bChannelCoding || isLinkInD3())
++    {
++        return;
++    }
++
++    for (Device * i = enumDevices(0); i; i = enumDevices(i))
++    {
++        DeviceImpl * dev = (DeviceImpl *)i;
++        GroupImpl * group = dev->activeGroup;
++        Address::StringBuffer sb;
++        NvU8 linkSet[2];
++        unsigned done = 0;
++
++        if (!dev->isVideoSink() || !group || !group->isHeadAttached() ||
++            group->lastModesetInfo.bEnableDsc)
++        {
++            continue;
++        }
++        attached = true;
++
++        if (dev->getDpcdData(NV_DPCD_LINK_BANDWIDTH_SET, linkSet, sizeof(linkSet), &done, NULL) != AuxBus::success ||
++            done != sizeof(linkSet) || linkSet[0] == 0)
++        {
++            continue;
++        }
++
++        // 8b/10b: LINK_BW_SET counts 0.27 Gb/s per lane, of which 8/10 carry data.
++        unsigned lanes            = DRF_VAL(_DPCD, _LANE_COUNT_SET, _LANE, linkSet[1]);
++        NvU64 linkBitsPerSecond   = (NvU64)linkSet[0] * 27000000ULL * 8ULL * lanes;
++        NvU64 streamBitsPerSecond = (NvU64)group->lastModesetInfo.pixelClockHz *
++                                    mstStreamBitsPerPixel(group->lastModesetInfo);
++        const char * addr = dev->address.toString(sb);
++
++        DP_PRINTF(DP_NOTICE, "DP-CONN> MST sink link %s: %u lane(s) at LINK_BW 0x%02x, %u Mb/s for a stream of %u Mb/s",
++                  addr, lanes, linkSet[0],
++                  (unsigned)(linkBitsPerSecond / 1000000ULL), (unsigned)(streamBitsPerSecond / 1000000ULL));
++
++        if (linkBitsPerSecond >= streamBitsPerSecond)
++        {
++            continue;
++        }
++
++        if (mstSinkLinkRetries >= DP_MST_SINK_LINK_MAX_RETRIES)
++        {
++            if (mstSinkLinkRetries == DP_MST_SINK_LINK_MAX_RETRIES)
++            {
++                dpLog(DP_ERROR, "DP-CONN> MST sink link %s: still %u lane(s) at LINK_BW 0x%02x after %u retries, giving up",
++                      addr, lanes, linkSet[0], mstSinkLinkRetries);
++                mstSinkLinkRetries++;
++            }
++            timer->cancelCallback(this, &tagCheckMstSinkLinks);
++            timer->queueCallback(this, &tagCheckMstSinkLinks, DP_MST_SINK_LINK_POLL_MS);
++            return;
++        }
++        mstSinkLinkRetries++;
++
++        dpLog(DP_WARNING, "DP-CONN> MST sink link %s: %u lane(s) at LINK_BW 0x%02x, %u Mb/s for a stream of %u Mb/s, setting the streams up again (retry %u)",
++              addr, lanes, linkSet[0],
++              (unsigned)(linkBitsPerSecond / 1000000ULL), (unsigned)(streamBitsPerSecond / 1000000ULL),
++              mstSinkLinkRetries);
++
++        LinkConfiguration originalActiveLinkConfig = activeLinkConfig;
++        if (enableFlush())
++        {
++            if (!train(originalActiveLinkConfig, false))
++            {
++                dpLog(DP_ERROR, "DP-CONN> Could not train the tunnelled link again. Forcing config");
++                train(originalActiveLinkConfig, true);
++            }
++            disableFlush();
++        }
++
++        timer->cancelCallback(this, &tagCheckMstSinkLinks);
++        timer->queueCallback(this, &tagCheckMstSinkLinks, DP_MST_SINK_LINK_RETRY_DELAY_MS);
++        return;
++    }
++
++    if (mstSinkLinkRetries)
++    {
++        dpLog(DP_WARNING, "DP-CONN> MST sink links good again after %u retries",
++              DP_MIN(mstSinkLinkRetries, (unsigned)DP_MST_SINK_LINK_MAX_RETRIES));
++        mstSinkLinkRetries = 0;
++    }
++
++    if (attached)
++    {
++        timer->cancelCallback(this, &tagCheckMstSinkLinks);
++        timer->queueCallback(this, &tagCheckMstSinkLinks, DP_MST_SINK_LINK_POLL_MS);
++    }
++}
++
+ bool ConnectorImpl::isLinkActive()
+ {
+     return (activeLinkConfig.isValid());
+--- a/src/common/displayport/src/dp_connectorimpl2x.cpp	2026-11-30 12:38:37.213180254 +0100
++++ b/src/common/displayport/src/dp_connectorimpl2x.cpp	2026-11-30 12:38:41.304931676 +0100
+@@ -777,6 +777,12 @@
+     return compoundQueryResult;
+ }
+ 
++// notifyAttachBegin() keeps the depth of an uncompressed stream scaled.
++unsigned ConnectorImpl2x::mstStreamBitsPerPixel(const ModesetInfo & modesetInfo)
++{
++    return modesetInfo.depth / EFF_BPP_NON_DSC_SCALER;
++}
++
+ /*!
+  * @brief   Notify library before/after modeset (update)
+  * Here is what NAB essentially does:
+--- a/src/nvidia-modeset/src/dp/nvdp-host.cpp	2026-10-31 19:56:04.000000000 +0100
++++ b/src/nvidia-modeset/src/dp/nvdp-host.cpp	2026-11-30 12:39:16.300914560 +0100
+@@ -71,6 +71,16 @@
+     va_end(ap);
+ }
+ 
++void dpLog(DP_LOG_LEVEL severity, const char *format, ...)
++{
++    if (severity == DP_SILENT) return;
++
++    va_list ap;
++    va_start(ap, format);
++    nvVEvoLog(dpSeverityToNvkmsMap(severity), NV_INVALID_GPU_LOG_INDEX, format, ap);
++    va_end(ap);
++}
++
+ void dpDebugBreakpoint(void)
+ {
+     nvAssert(!"DisplayPort library debug breakpoint");
